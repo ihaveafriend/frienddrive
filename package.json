@@ -1,6 +1,6 @@
 {
   "name": "frienddrive",
-  "version": "1.0.0",
+  "version": "0.1.0",
   "description": "FriendDrive is a self-hosted, mobile-first Apple Photos-style multi-cloud drive aggregator and storage cleaner.",
   "type": "module",
   "engines": {
