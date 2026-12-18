@@ -1,9 +1,14 @@
+/**
+* 职责：跨盘 MD5 去重与“保留最佳”规则测试。/ Purpose: tests cross-drive MD5 dedupe and the keep-best rule.
+* 依赖 / Dependencies: services/dedupe.js, demo/catalog.js (GB), helpers.js.
+*/
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { GB } from '../src/demo/catalog.js';
 import { chooseBest, dedupeSummary, keepGroup } from '../src/services/dedupe.js';
 import { makeContext } from './helpers.js';
 
+// 重复组给出可回收空间；推荐保留状态正常且空间更大的 demo-pro-a；保留后该组消失 / Groups report reclaimable bytes; demo-pro-a (healthy, roomy) is recommended; after keeping, the group disappears.
 test('cross-drive md5 groups report reclaimable bytes and prefer a healthy roomy drive', async () => {
   const ctx = await makeContext();
   const summary = dedupeSummary(ctx.db);

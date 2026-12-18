@@ -1,7 +1,14 @@
+/**
+* 职责：演示模式下的端到端 HTTP 冒烟测试，覆盖主要 API。/ Purpose: end-to-end HTTP smoke test in demo mode covering the main APIs.
+* 依赖 / Dependencies: helpers.js, assets/demo 媒体文件 / demo media files.
+* 约束：依赖演示目录的固定数据（4 个盘、最大文件、重复组）。/ Invariants: depends on fixed demo catalog data (4 drives, largest file, duplicate groups).
+*/
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { api, startApp } from './helpers.js';
 
+// 依次检查：健康检查、首页、bootstrap、相册、大文件筛选、去重、缩略图 JPEG、Range 206、演示迁移、状态修改、迁出、演示开关隐藏与恢复
+// Checks in order: health, home page, bootstrap, library, large-file filters, dedupe, JPEG thumbnail, Range 206, demo transfer, status edit, evacuate, demo toggle hide and restore.
 test('demo mode serves library, leaderboard, dedupe, transfer, status, and ranged media', async () => {
   const app = await startApp();
   try {

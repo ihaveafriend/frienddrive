@@ -1,7 +1,26 @@
+/**
+* 职责：前端单页应用：相册、大文件、去重、网盘四个标签页，全屏查看器，底部操作面板，Google 连接向导。
+* Purpose: frontend SPA: Photos, Large Files, Dedupe, Drives tabs, fullscreen viewer, bottom sheets, Google connect wizard.
+* 依赖 / Dependencies: window.FriendDriveI18n (i18n.js), /api/* JSON 接口, index.html 中的容器 / containers in index.html.
+* 约束：无框架，render() 整体重写 innerHTML；所有事件用 data-action 委托到 document.body，所以重渲染后事件仍有效。
+* Invariants: no framework, render() rewrites innerHTML; events are delegated on document.body via data-action, so they survive re-renders.
+* 注意：所有插入 HTML 的动态文本必须经过 esc()，颜色必须经过 safeColor()，防止 XSS。文件 id 都是本地 files.id。
+* Note: every dynamic value put into HTML must pass esc(), colors safeColor(), to prevent XSS. File ids are local files.id.
+*/
 const I18N = window.FriendDriveI18n;
+// 标签页 = URL hash / Tabs = URL hash
+// 网盘状态，顺序即状态面板顺序 / Drive statuses, order = status sheet order
 const VIEWS = ['photos', 'large', 'dedupe', 'drives'];
 const STATUSES = ['active', 'expiring', 'pro_ended', 'free_ended', 'evacuate'];
 
+/**
+* 全局状态 / Global state:
+* lang 语言（localStorage 'frienddrive.lang'）/ language; view 当前标签 / current tab;
+* library 相册, large 大文件, dedupe 去重汇总, drives 网盘 / data from API;
+* filters 大文件筛选 {kind, driveId}; selecting/selected 多选 / multi-select;
+* viewer 查看器 {items, index} 或 null; sheet 面板 {type:'status'|'move'} 或 null;
+* secret 是否显示密钥; draft OAuth 输入草稿; counts 标题统计 / header counts.
+*/
 const state = {
   lang: localStorage.getItem('frienddrive.lang') || 'zh',
   view: 'photos',
@@ -26,6 +45,7 @@ const state = {
 const $ = (id) => document.getElementById(id);
 let toastTimer = 0;
 
+/** 取当前语言文案，支持 'status.active' 点号路径；缺失返回 key。/ Get a string for the current language, supports dotted paths; missing returns the key. */
 function t(key) {
   const parts = key.split('.');
   let node = I18N[state.lang] || I18N.zh;
@@ -33,20 +53,24 @@ function t(key) {
   return node ?? key;
 }
 
+/** 取文案并替换 {name} 占位符。/ Get a string and replace {name} placeholders. */
 function tf(key, vars) {
   return t(key).replace(/\{(\w+)\}/g, (_, name) => vars[name] ?? '');
 }
 
+/** HTML 转义（防 XSS）。/ Escape HTML (XSS protection). */
 function esc(value) {
   return String(value ?? '').replace(/[&<>"']/g, (char) => ({
     '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
   }[char]));
 }
 
+/** 只允许 #RRGGBB 颜色，否则用默认蓝（防止样式注入）。/ Allow only #RRGGBB colors, else default blue (prevents style injection). */
 function safeColor(color) {
   return /^#[0-9a-fA-F]{6}$/.test(color || '') ? color : '#0A84FF';
 }
 
+/** 字节 → 人类可读（1024 进制）；空值显示 —。/ Bytes to human readable (base 1024); empty shows —. */
 function formatBytes(bytes) {
   if (bytes == null || Number.isNaN(Number(bytes))) return '—';
   const units = ['B', 'KB', 'MB', 'GB', 'TB'];
@@ -62,6 +86,7 @@ function formatBytes(bytes) {
   return `${text} ${units[index]}`;
 }
 
+/** 毫秒 → m:ss 或 h:mm:ss。/ Milliseconds to m:ss or h:mm:ss. */
 function formatDuration(ms) {
   if (ms == null) return '';
   const total = Math.max(0, Math.round(Number(ms) / 1000));
@@ -72,6 +97,7 @@ function formatDuration(ms) {
   return `${minutes}:${String(seconds).padStart(2, '0')}`;
 }
 
+/** 日期分组标题（按 UTC 日期，避免时区偏移一天）。/ Day group header (UTC date, avoids timezone off-by-one). */
 function formatDay(iso) {
   if (!iso) return state.lang === 'zh' ? '未知日期' : 'Unknown date';
   const [year, month, day] = iso.slice(0, 10).split('-').map(Number);
@@ -83,6 +109,7 @@ function formatDay(iso) {
   return date.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'UTC' });
 }
 
+/** 查看器中的修改日期。/ Modified date shown in the viewer. */
 function formatStamp(iso) {
   if (!iso) return '—';
   const [year, month, day] = iso.slice(0, 10).split('-').map(Number);
@@ -91,6 +118,7 @@ function formatStamp(iso) {
   return date.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' });
 }
 
+/** 底部提示，2.4 秒后消失。/ Bottom toast, hides after 2.4s. Side effect: DOM + timer. */
 function toast(message) {
   const node = $('toast');
   node.textContent = message;
@@ -99,6 +127,10 @@ function toast(message) {
   toastTimer = setTimeout(() => node.classList.remove('show'), 2400);
 }
 
+/**
+* 调用 JSON API；有 body 时自动加 Content-Type；非 2xx 抛出带 code 的 Error。
+* Call the JSON API; sets Content-Type when a body exists; non-2xx throws an Error with code.
+*/
 async function request(url, options = {}) {
   const response = await fetch(url, {
     ...options,
@@ -116,6 +148,7 @@ async function request(url, options = {}) {
   return data;
 }
 
+/** 标签栏 SVG 图标 / Tab bar SVG icons. */
 function icon(name) {
   const common = 'viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"';
   const paths = {
@@ -127,16 +160,19 @@ function icon(name) {
   return `<svg ${common} aria-hidden="true">${paths[name]}</svg>`;
 }
 
+/** 从 URL hash 得到当前标签，无效时默认 photos。/ Current tab from URL hash, defaults to photos. */
 function viewFromHash() {
   const name = location.hash.replace('#', '');
   return VIEWS.includes(name) ? name : 'photos';
 }
 
+/** 设置 <html lang> 和页面标题。/ Set <html lang> and document title. */
 function applyLang() {
   document.documentElement.lang = state.lang === 'zh' ? 'zh-CN' : 'en';
   document.title = `${t(state.view)} · FriendDrive`;
 }
 
+/** 整体重绘：标题栏、主区域、标签栏、查看器、面板。/ Full redraw: header, main, tabs, viewer, sheet. */
 function render() {
   applyLang();
   $('topbar').innerHTML = renderHeader();
@@ -146,6 +182,7 @@ function render() {
   renderSheet();
 }
 
+/** 标题栏：品牌、语言切换、当前页标题与副标题。/ Header: brand, language switch, page title and subtitle. */
 function renderHeader() {
   const meta = {
     photos: tf('photosMeta', { count: state.counts.library, drives: state.drives.length }),
@@ -166,6 +203,7 @@ function renderHeader() {
   `;
 }
 
+/** 标签栏按钮，当前页 aria-current=page。/ Tab buttons, current one has aria-current=page. */
 function renderTabs() {
   return VIEWS.map((view) => `
     <button type="button" class="tab" data-action="nav" data-view="${view}" aria-current="${state.view === view ? 'page' : 'false'}">
@@ -175,6 +213,7 @@ function renderTabs() {
   `).join('');
 }
 
+/** 主区域：加载中/错误提示，或按当前标签渲染。/ Main area: loading/error message, or the current tab. */
 function renderMain() {
   if (state.loading) return `<p class="loading">${esc(t('loading'))}</p>`;
   if (state.error) return `<p class="empty">${esc(state.error)}</p>`;
@@ -184,6 +223,7 @@ function renderMain() {
   return renderDrives();
 }
 
+/** 相册：按修改日期分组的网格；角上圆点颜色表示所属网盘，视频显示时长。/ Photos: grid grouped by day; corner dot color = drive, videos show duration. */
 function renderPhotos() {
   if (!state.library.length) return `<p class="empty">${esc(t('emptyPhotos'))}</p>`;
   const groups = [];
@@ -207,6 +247,7 @@ function renderPhotos() {
   `).join('');
 }
 
+/** 大文件：类型和网盘筛选、文件列表；多选且有选中项时显示底部“回收站/迁移”操作栏。/ Large files: kind and drive filters, list; shows bottom trash/move bar when selecting with items checked. */
 function renderLarge() {
   const kinds = ['all', 'video', 'photo', 'other'];
   const drivePills = [{ id: '', label: t('allDrives') }, ...state.drives.map((drive) => ({ id: drive.id, label: drive.label }))];
@@ -234,6 +275,7 @@ function renderLarge() {
   `;
 }
 
+/** 大文件列表中的一行。/ One row in the large-file list. */
 function renderFileRow(file) {
   const check = state.selecting
     ? `<input class="check" type="checkbox" data-action="check" data-id="${esc(file.id)}" ${state.selected.has(file.id) ? 'checked' : ''} aria-label="${esc(file.name)}" />`
@@ -253,6 +295,7 @@ function renderFileRow(file) {
   `;
 }
 
+/** 去重：顶部可回收总量 + 每个重复组；推荐副本显示“推荐”和“保留最佳”，其他副本显示“保留这份”。/ Dedupe: reclaimable hero + each group; recommended copy shows tag and 'keep best', others show 'keep this'. */
 function renderDedupe() {
   const summary = state.dedupe;
   if (!summary.groups.length) return `<p class="empty">${esc(t('emptyDedupe'))}</p>`;
@@ -289,6 +332,7 @@ function renderDedupe() {
   `;
 }
 
+/** 网盘：演示开关、每个盘的状态徽章/容量条（≥92% 变红）/到期日/迁出按钮；Google 盘另有同步和断开。/ Drives: demo switch, per-drive status badge, meter (red at >=92%), expiry, evacuate; Google drives also sync/disconnect. */
 function renderDrives() {
   const cards = state.drives.map((drive) => {
     const pct = drive.quotaBytes ? Math.max(0, Math.min(100, (drive.usedBytes / drive.quotaBytes) * 100)) : 0;
@@ -326,6 +370,7 @@ function renderDrives() {
   `;
 }
 
+/** Google OAuth 连接向导：步骤说明、回调地址、客户端 ID/密钥输入；未保存凭据时连接按钮禁用。/ Google OAuth wizard: steps, redirect URI, client id/secret inputs; connect disabled until credentials saved. */
 function renderWizard() {
   const configured = state.oauth.configured
     ? `<p class="hint">${esc(tf('configured', { id: state.oauth.clientIdMasked }))}</p>`
@@ -365,6 +410,11 @@ function renderWizard() {
   `;
 }
 
+/**
+* 全屏查看器：视频用 streamUrl 播放，照片用 streamUrl 原图，其他类型显示缩略图；支持左右滑动切换。
+* Fullscreen viewer: videos play streamUrl, photos use full streamUrl, others show thumbnail; swipe left/right to navigate.
+* 自动播放可能被浏览器拦截，所以忽略 play() 的失败。/ Autoplay may be blocked, so play() rejection is ignored.
+*/
 function renderLightbox() {
   const node = $('lightbox');
   if (!state.viewer) {
@@ -412,6 +462,7 @@ function renderLightbox() {
   }
 }
 
+/** 底部面板：status = 选择网盘状态；move = 选择迁移目标盘。/ Bottom sheet: status = pick drive status; move = pick transfer target. */
 function renderSheet() {
   const node = $('sheet');
   if (!state.sheet) {
@@ -441,12 +492,14 @@ function renderSheet() {
   `;
 }
 
+/** 查看器的数据来源：large / dedupe / 默认 library。/ Viewer source list: large / dedupe / default library. */
 function itemsFor(scope) {
   if (scope === 'large') return state.large;
   if (scope === 'dedupe') return state.dedupe.groups.flatMap((group) => group.copies);
   return state.library;
 }
 
+/** 打开查看器并定位到该文件。/ Open the viewer at the given file. */
 function openViewer(id, scope) {
   const items = itemsFor(scope);
   const index = Math.max(0, items.findIndex((file) => file.id === id));
@@ -454,6 +507,7 @@ function openViewer(id, scope) {
   renderLightbox();
 }
 
+/** 查看器前后切换（循环）。/ Step viewer forward/back (wraps around). */
 function stepViewer(delta) {
   if (!state.viewer) return;
   const count = state.viewer.items.length;
@@ -461,6 +515,7 @@ function stepViewer(delta) {
   renderLightbox();
 }
 
+/** 按当前筛选重新请求大文件列表。/ Refetch large files with current filters. */
 async function refreshLarge() {
   const params = new URLSearchParams();
   if (state.filters.kind && state.filters.kind !== 'all') params.set('kind', state.filters.kind);
@@ -469,6 +524,7 @@ async function refreshLarge() {
   state.large = data.files;
 }
 
+/** 并行请求 bootstrap、library、dedupe，再请求大文件，写入 state。/ Fetch bootstrap, library, dedupe in parallel, then large files, into state. */
 async function refresh() {
   const [boot, library, dedupe] = await Promise.all([
     request('/api/bootstrap'),
@@ -486,6 +542,7 @@ async function refresh() {
   state.error = '';
 }
 
+/** 刷新数据并重绘；scroll=true 回到顶部，否则保持滚动位置；失败时显示错误。/ Reload data and redraw; scroll=true goes to top, else keeps position; shows error on failure. */
 async function reload(scroll) {
   const y = scroll ? 0 : window.scrollY;
   try {
@@ -498,6 +555,12 @@ async function reload(scroll) {
   window.scrollTo(0, y);
 }
 
+/**
+* 全局点击委托：按 data-action 分发。/ Global click delegation, dispatched by data-action.
+* nav 切标签(改 hash) | lang 切语言 | open/close-view/prev/next 查看器 | kind/drive-filter 筛选 |
+* toggle-select/trash-selected/move-selected 多选 | pick-target 执行迁移 | keep-best/keep-one/keep-all 去重 |
+* toggle-demo | status/pick-status 状态 | evacuate 迁出并跳到大文件页按该盘筛选 | sync/disconnect | save-oauth/toggle-secret/copy-uri.
+*/
 document.body.addEventListener('click', async (event) => {
   const el = event.target.closest('[data-action]');
   if (!el) return;
@@ -663,6 +726,7 @@ document.body.addEventListener('click', async (event) => {
   }
 });
 
+/** change 事件：多选框勾选；到期日输入后 PATCH 保存。/ change events: checkbox selection; expiry date input saved via PATCH. */
 document.body.addEventListener('change', async (event) => {
   const el = event.target;
   if (el.dataset.action === 'check') {
@@ -685,12 +749,14 @@ document.body.addEventListener('change', async (event) => {
   }
 });
 
+/** input 事件：记录 OAuth 输入草稿，重绘时不丢失。/ input events: keep OAuth draft so re-renders don't lose typed values. */
 document.body.addEventListener('input', (event) => {
   const el = event.target;
   if (el.dataset.field === 'clientId') state.draft.clientId = el.value;
   if (el.dataset.field === 'clientSecret') state.draft.clientSecret = el.value;
 });
 
+/** 键盘：查看器打开时 Esc 关闭、左右方向键切换；输入框聚焦时不处理。/ Keyboard: Esc closes viewer, arrows navigate; ignored while typing in inputs. */
 document.addEventListener('keydown', (event) => {
   const tag = document.activeElement?.tagName;
   if (tag === 'INPUT' || tag === 'TEXTAREA') return;
@@ -702,6 +768,7 @@ document.addEventListener('keydown', (event) => {
   else if (event.key === 'ArrowRight') stepViewer(1);
 });
 
+/** hash 变化（含浏览器后退）时切换标签并关闭查看器。/ On hash change (incl. back button) switch tab and close viewer. */
 window.addEventListener('hashchange', () => {
   state.view = viewFromHash();
   state.viewer = null;
@@ -709,6 +776,8 @@ window.addEventListener('hashchange', () => {
   window.scrollTo(0, 0);
 });
 
+// 启动：确定标签、首次渲染、加载数据，并处理 OAuth 回调带回的 ?oauth=connected|error 提示。
+// Startup: pick tab, first render, load data, and show ?oauth=connected|error toast from the OAuth callback.
 state.view = viewFromHash();
 if (!location.hash) history.replaceState(null, '', '#photos');
 render();

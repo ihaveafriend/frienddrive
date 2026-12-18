@@ -1,8 +1,18 @@
+/**
+* 职责：Google Drive 的 StorageAdapter 实现，把 Drive API v3 映射成统一契约。
+* Purpose: Google Drive implementation of StorageAdapter; maps Drive API v3 onto the common contract.
+* 依赖 / Dependencies: google/oauth.js (refreshAccessToken), util.js; 通过 tokenStore/oauthConfig/accountDirectory 访问 SQLite。
+* 约束：所有请求带 supportsAllDrives=true；只索引二进制文件，跳过 Google 文档类（无 size/md5）。
+* Invariants: every call sends supportsAllDrives=true; only binary files are indexed, Google Docs types (no size/md5) are skipped.
+* 注意：跨账号复制依赖 shareFile(reader) → 目标账号 copyFile → revokePermission，顺序由 services/mutate.js 控制。
+* Note: cross-account copy relies on shareFile(reader) -> target copyFile -> revokePermission, sequenced by services/mutate.js.
+*/
 import { Readable } from 'node:stream';
 import { httpError } from '../util.js';
 import { refreshAccessToken } from './oauth.js';
 
 const DRIVE = 'https://www.googleapis.com/drive/v3';
+/** 请求的文件字段；少取字段可省流量。/ File fields requested; limiting fields saves bandwidth. */
 const FILE_FIELDS = [
   'id',
   'name',
@@ -16,6 +26,10 @@ const FILE_FIELDS = [
   'videoMediaMetadata',
 ].join(',');
 
+/**
+* Google 文件 → 统一远程文件对象。size 和 durationMillis 是字符串，需转数字；缺失的 md5 为 null（Google 文档没有 md5）。
+* Google file -> common remote file. size and durationMillis are strings and become numbers; missing md5 is null (Docs have none).
+*/
 function mapGoogleFile(file) {
   const duration = file.videoMediaMetadata?.durationMillis;
   return {
@@ -32,6 +46,7 @@ function mapGoogleFile(file) {
   };
 }
 
+/** 把 fetch 返回的 body（Web 流或 Node 流）统一成 Node Readable。/ Normalize a fetch body (Web or Node stream) to a Node Readable. */
 function toNodeStream(body) {
   if (!body) return Readable.from([]);
   if (typeof body.pipe === 'function') return body;
@@ -39,10 +54,12 @@ function toNodeStream(body) {
   return Readable.from(body);
 }
 
+/** Google Drive 适配器，id = 'googleDrive'。/ Google Drive adapter, id = 'googleDrive'. */
 export class GoogleDriveAdapter {
   id = 'googleDrive';
   displayName = 'Google Drive';
 
+  /** @param {{fetchImpl, tokenStore, oauthConfig, accountDirectory, now}} deps 由 registry.js 注入 / injected by registry.js. */
   constructor({ fetchImpl, tokenStore, oauthConfig, accountDirectory, now = Date.now }) {
     this.fetchImpl = fetchImpl;
     this.tokenStore = tokenStore;
@@ -51,10 +68,12 @@ export class GoogleDriveAdapter {
     this.now = now;
   }
 
+  /** 列出已连接账号 {id, email, label}。/ List connected accounts. SQLite 读 / read. */
   async listAccounts() {
     return this.accountDirectory.list();
   }
 
+  /** 强制刷新令牌，返回 {accessToken, refreshToken, expiresIn}。/ Force-refresh tokens. 网络 + SQLite 写 / network + SQLite write. */
   async refreshToken(account) {
     const accessToken = await this.#ensureToken(account, { force: true });
     const stored = this.tokenStore.get(account.id);
@@ -62,6 +81,10 @@ export class GoogleDriveAdapter {
     return { accessToken, refreshToken: stored?.refreshToken || null, expiresIn };
   }
 
+  /**
+  * 列出一页未删除的非文件夹文件（每页最多 1000）。/ List one page of non-trashed, non-folder files (up to 1000).
+  * @returns {{files: object[], nextPageToken: string|null}} 由 sync.js 循环翻页 / sync.js loops over pages.
+  */
   async listFiles(account, { pageToken } = {}) {
     const token = await this.#ensureToken(account);
     const params = new URLSearchParams({
@@ -80,6 +103,7 @@ export class GoogleDriveAdapter {
     return { files, nextPageToken: payload.nextPageToken || null };
   }
 
+  /** 读取单个文件元数据。/ Get one file's metadata. 迁移时用于校验源文件和副本大小 / used to verify source and copy size during transfer. */
   async getFile(account, fileId) {
     const token = await this.#ensureToken(account);
     const payload = await this.#json(
@@ -89,6 +113,7 @@ export class GoogleDriveAdapter {
     return mapGoogleFile(payload);
   }
 
+  /** 读取配额和账号邮箱/名称。/ Get quota plus account email/name. limitBytes 为 null 表示无限容量 / null limit means unlimited. */
   async getQuota(account) {
     const token = await this.#ensureToken(account);
     const payload = await this.#json(
@@ -104,6 +129,12 @@ export class GoogleDriveAdapter {
     };
   }
 
+  /**
+  * 获取缩略图：没有 thumbnailLink 时先查元数据；仍没有则返回占位 SVG。
+  * Get a thumbnail: look up metadata if thumbnailLink is missing; fall back to a placeholder SVG.
+  * 某些缩略图链接不接受 Authorization 头，401/403 时改用 ?access_token= 重试。
+  * Some thumbnail URLs reject the Authorization header, so 401/403 is retried with ?access_token=.
+  */
   async getThumbnail(account, file) {
     const token = await this.#ensureToken(account);
     let link = file.thumbnailLink;
@@ -138,6 +169,10 @@ export class GoogleDriveAdapter {
     };
   }
 
+  /**
+  * 流式读取文件内容，透传 Range 头和 Google 返回的 200/206 状态。/ Stream file bytes, forwarding Range and Google's 200/206 status.
+  * 原因：视频拖动进度需要 206。/ Why: video seeking needs 206.
+  */
   async openReadStream(account, file, rangeHeader) {
     const token = await this.#ensureToken(account);
     const headers = { Authorization: `Bearer ${token}` };
@@ -159,6 +194,7 @@ export class GoogleDriveAdapter {
     };
   }
 
+  /** 移到回收站（PATCH trashed=true），可恢复，不永久删除。/ Move to trash (recoverable), never permanent delete. */
   async trashFile(account, fileId) {
     const token = await this.#ensureToken(account);
     await this.#json(
@@ -169,6 +205,10 @@ export class GoogleDriveAdapter {
     return { trashed: true, fileId };
   }
 
+  /**
+  * 把文件共享给某邮箱（默认 reader），不发通知邮件。/ Share a file with an email (reader by default), no notification email.
+  * @returns {{permissionId, role, email}} permissionId 之后用于撤销 / permissionId is used later to revoke.
+  */
   async shareFile(account, fileId, email, role = 'reader') {
     const token = await this.#ensureToken(account);
     const payload = await this.#json(
@@ -180,6 +220,7 @@ export class GoogleDriveAdapter {
     return { permissionId: payload.id, role: payload.role || role, email };
   }
 
+  /** 撤销临时共享权限（DELETE，成功为 204）。/ Revoke a temporary permission (DELETE; 204 on success). */
   async revokePermission(account, fileId, permissionId) {
     const token = await this.#ensureToken(account);
     const response = await this.fetchImpl(
@@ -192,6 +233,7 @@ export class GoogleDriveAdapter {
     return { revoked: true };
   }
 
+  /** 以当前账号身份复制文件（服务器端复制，不经过本机）。/ Copy a file as this account (server-side, bytes never touch this host). */
   async copyFile(account, fileId, { name } = {}) {
     const token = await this.#ensureToken(account);
     const payload = await this.#json(
@@ -202,6 +244,11 @@ export class GoogleDriveAdapter {
     return mapGoogleFile(payload);
   }
 
+  /**
+  * 取得可用访问令牌：距过期不足 60 秒或 force 时用 refresh_token 刷新并写回 tokenStore。
+  * Get a usable access token; refresh via refresh_token (and persist) when <60s from expiry or forced.
+  * 无令牌 → 401 not_connected；无 OAuth 客户端 → 400 oauth_not_configured。/ No token -> 401; no OAuth client -> 400.
+  */
   async #ensureToken(account, { force = false } = {}) {
     const stored = this.tokenStore.get(account.id);
     if (!stored || (!stored.accessToken && !stored.refreshToken)) {
@@ -228,6 +275,7 @@ export class GoogleDriveAdapter {
     return next.accessToken;
   }
 
+  /** 发送带 Bearer 的 JSON 请求；401/404 原样映射，其余错误统一 502 google_api。/ JSON request with Bearer; maps 401/404, others become 502. */
   async #json(token, url, { method = 'GET', body } = {}) {
     const response = await this.fetchImpl(url, {
       method,
@@ -246,6 +294,7 @@ export class GoogleDriveAdapter {
   }
 }
 
+/** 无缩略图时的占位 SVG（去掉文件名中的特殊字符防注入）。/ Placeholder SVG when no thumbnail exists (strips special chars). */
 function placeholderSvg(name) {
   const safe = String(name).replace(/[<>&"]/g, '').slice(0, 24);
   return `<?xml version="1.0" encoding="UTF-8"?>

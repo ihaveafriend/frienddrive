@@ -1,3 +1,7 @@
+/**
+* 职责：网盘状态、到期日、迁出标记与演示开关测试。/ Purpose: tests drive status, expiry, evacuate flag and demo toggle.
+* 依赖 / Dependencies: db.js, services/drives.js, services/library.js, helpers.js.
+*/
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { migrate, openDatabase } from '../src/db.js';
@@ -5,6 +9,7 @@ import { evacuateDrive, setDemoEnabled, updateDrive } from '../src/services/driv
 import { listDrives } from '../src/services/library.js';
 import { makeContext } from './helpers.js';
 
+// 状态和到期日可保存并在重开数据库后保留；非法状态和日期被拒绝；迁出不改到期日 / Status and expiry persist across reopen; invalid values rejected; evacuate keeps expiry.
 test('drive status, expiry, and evacuate shortcut persist', async () => {
   const ctx = await makeContext();
   const updated = updateDrive(ctx.db, 'demo-legacy', {
@@ -33,6 +38,7 @@ test('drive status, expiry, and evacuate shortcut persist', async () => {
   reopened.close();
 });
 
+// 关闭演示模式只隐藏演示盘，不删除数据 / Turning demo mode off hides demo drives without deleting them.
 test('demo mode hides sample drives without deleting them', async () => {
   const ctx = await makeContext();
   assert.equal(listDrives(ctx.db, { includeDemo: true }).length, 4);

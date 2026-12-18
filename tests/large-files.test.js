@@ -1,8 +1,13 @@
+/**
+* 职责：大文件排行测试。/ Purpose: large-file leaderboard tests.
+* 依赖 / Dependencies: services/library.js, helpers.js.
+*/
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { listLargeFiles } from '../src/services/library.js';
 import { makeContext } from './helpers.js';
 
+// 跨盘合并并按大小倒序；kind 与 driveId 筛选正确 / Merges drives and sorts by size desc; kind and driveId filters work.
 test('global large-file leaderboard merges drives and sorts by size', async () => {
   const ctx = await makeContext();
   const files = listLargeFiles(ctx.db);

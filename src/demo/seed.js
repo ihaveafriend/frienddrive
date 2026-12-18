@@ -1,7 +1,15 @@
+/**
+* 职责：首次启动时把演示目录写入 SQLite（demo_accounts、drives、demo_objects）。
+* Purpose: on first start, write the demo catalog into SQLite (demo_accounts, drives, demo_objects).
+* 依赖 / Dependencies: db.js, util.js, demo/catalog.js.
+* 约束：只执行一次（settings.initialized='1'）；之后用户的删除/迁移不会被重置。
+* Invariants: runs once (settings.initialized='1'); later user deletes/moves are never reset.
+*/
 import { getSetting, setSetting } from '../db.js';
 import { dateOffset, nowIso } from '../util.js';
 import { DEMO_DRIVES, DEMO_PLACEMENTS, loadDurations, mediaByKey } from './catalog.js';
 
+/** 未初始化时写入演示数据并打开演示模式，返回是否写入。/ Seed if uninitialized and enable demo mode; returns whether seeding happened. */
 export function ensureSeeded(db, config) {
   if (getSetting(db, 'initialized') === '1') return false;
   seedDemo(db, config);
@@ -10,6 +18,10 @@ export function ensureSeeded(db, config) {
   return true;
 }
 
+/**
+* 在一个事务中写入演示盘和文件。演示文件的远程 ID 为 '<key>__<driveId>'。
+* Write demo drives and files in one transaction. Demo remote file ids are '<key>__<driveId>'.
+*/
 export function seedDemo(db, config) {
   const durations = loadDurations(config.assetsDir);
   const now = nowIso();

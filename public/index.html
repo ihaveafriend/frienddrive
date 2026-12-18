@@ -1,3 +1,11 @@
+<!--
+职责：单页应用外壳，只提供空容器，内容由 js/app.js 渲染。
+Purpose: SPA shell; only empty containers, content is rendered by js/app.js.
+依赖 / Dependencies: css/app.css, js/i18n.js（必须先于 app.js 加载 / must load before app.js）, js/app.js.
+约束：保留 #topbar #main #tabbar #lightbox #sheet #toast 这些 ID，app.js 通过它们渲染。
+Invariants: keep the ids #topbar #main #tabbar #lightbox #sheet #toast; app.js renders into them.
+注意：viewport-fit=cover 配合 CSS 的 env(safe-area-*) 适配刘海屏。/ Note: viewport-fit=cover pairs with CSS env(safe-area-*) for notches.
+-->
 <!DOCTYPE html>
 <html lang="zh-CN">
 <head>

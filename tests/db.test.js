@@ -1,3 +1,8 @@
+/**
+* 职责：SQLite 持久化与品牌名检查。/ Purpose: SQLite persistence and brand-name checks.
+* 依赖 / Dependencies: src/db.js, helpers.js.
+* 约束：旧产品名用字符串拼接写出，避免测试文件自身包含它。/ Invariants: the retired product name is built by concatenation so this file does not contain it.
+*/
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -5,6 +10,7 @@ import test from 'node:test';
 import { getSetting, migrate, openDatabase, setSetting } from '../src/db.js';
 import { makeContext, rootDir } from './helpers.js';
 
+// 关闭并重新打开后，设置、文件、演示对象数量和 user_version 都保持不变 / After close and reopen, settings, files, demo object count and user_version persist.
 test('sqlite schema, rows, and settings survive a reopen', async () => {
   const ctx = await makeContext();
   const databasePath = ctx.config.databasePath;
@@ -25,6 +31,7 @@ test('sqlite schema, rows, and settings survive a reopen', async () => {
   reopened.close();
 });
 
+// 关键文件使用 FriendDrive，且不含旧产品名 / Key files use FriendDrive and do not contain the retired product name.
 test('branding uses FriendDrive and does not keep the old product name', () => {
   const files = [
     'package.json',

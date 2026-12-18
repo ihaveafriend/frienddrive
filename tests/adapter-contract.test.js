@@ -1,3 +1,9 @@
+/**
+* 职责：StorageAdapter 契约测试：任何适配器都必须通过同一套行为检查。新增提供商时把它加入这里。
+* Purpose: StorageAdapter contract tests: every adapter must pass the same behavior checks. Add new providers here.
+* 依赖 / Dependencies: adapters/interface.js, helpers.js, mock-google.js.
+* 约束：需要至少 2 个账号，且有带 md5 和大小的文件。/ Invariants: needs >= 2 accounts and a file with md5 and size.
+*/
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { ADAPTER_METHODS, assertAdapter } from '../src/adapters/interface.js';
@@ -6,12 +12,14 @@ import { nowIso } from '../src/util.js';
 import { makeContext } from './helpers.js';
 import { createMockGoogle } from './mock-google.js';
 
+/** 读完整个流并合并为 Buffer / Drain a stream into a Buffer. */
 async function drain(stream) {
   const chunks = [];
   for await (const chunk of stream) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
   return Buffer.concat(chunks);
 }
 
+/** 在 SQLite 中准备两个 Google 盘和有效令牌 / Seed two Google drives with valid tokens in SQLite. */
 function mountGoogle(ctx) {
   setSetting(ctx.db, 'google_client_id', 'test-client-id');
   setSetting(ctx.db, 'google_client_secret', 'test-client-secret');
@@ -33,6 +41,10 @@ function mountGoogle(ctx) {
   token.run('drive-b', 'access-b', 'refresh-b', expiry);
 }
 
+/**
+* 对一个适配器执行契约检查：方法齐全、文件字段齐全、配额、刷新令牌、缩略图为 JPEG、Range 返回 206、共享→复制→校验→删除→撤销。
+* Run contract checks on one adapter: methods present, file fields present, quota, refresh, JPEG thumbnail, Range returns 206, share->copy->verify->trash->revoke.
+*/
 async function exercise(adapter) {
   assert.equal(typeof adapter.id, 'string');
   assert.equal(typeof adapter.displayName, 'string');
@@ -90,16 +102,19 @@ async function exercise(adapter) {
   await adapter.revokePermission(owner, file.fileId, permission.permissionId);
 }
 
+// 缺少方法的适配器应被拒绝 / An adapter missing methods must be rejected.
 test('rejects an adapter that does not implement the contract', () => {
   assert.throws(() => assertAdapter({ id: 'dropbox', displayName: 'Dropbox', listAccounts() {} }));
 });
 
+// 演示适配器满足契约 / Demo adapter satisfies the contract.
 test('demo adapter satisfies the storage contract', async () => {
   const ctx = await makeContext();
   await exercise(ctx.registry.get('demo'));
   ctx.db.close();
 });
 
+// Google 适配器在 mock API 下满足契约，并确实透传了 Range / Google adapter satisfies the contract on the mock API and forwards Range.
 test('google drive adapter satisfies the storage contract against a mocked API', async () => {
   const mock = createMockGoogle();
   const ctx = await makeContext({ fetchImpl: mock.fetchImpl });

@@ -1,3 +1,10 @@
+/**
+* 职责：Google A→B 服务器端迁移的顺序与失败回滚测试（使用 mock Google）。
+* Purpose: tests the Google A->B server-side transfer order and failure rollback (using mock Google).
+* 依赖 / Dependencies: services/mutate.js, mock-google.js, helpers.js.
+* 约束：成功顺序固定为 refresh, get, share, refresh, copy, get, trash, revoke；expired=true 用过期令牌触发刷新。
+* Invariants: success order is exactly refresh, get, share, refresh, copy, get, trash, revoke; expired=true uses stale tokens to force refresh.
+*/
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { setSetting } from '../src/db.js';
@@ -6,6 +13,7 @@ import { nowIso } from '../src/util.js';
 import { makeContext } from './helpers.js';
 import { createMockGoogle } from './mock-google.js';
 
+/** 准备 A、B 两个 Google 盘和 A 上的一个文件 / Seed Google drives A and B plus one file on A. */
 function mountPair(ctx, { expired }) {
   setSetting(ctx.db, 'google_client_id', 'test-client-id');
   setSetting(ctx.db, 'google_client_secret', 'test-client-secret');
@@ -37,10 +45,12 @@ function mountPair(ctx, { expired }) {
   `).run();
 }
 
+/** 过滤掉同步产生的 list/about/thumb 调用，只看迁移动作 / Drop list/about/thumb calls from sync, keep transfer actions. */
 function transferOps(calls) {
   return calls.filter((call) => !['list', 'about', 'thumb'].includes(call.kind));
 }
 
+// 成功路径：共享给 B → B 复制 → 校验大小 → A 的源文件进回收站 → 撤销共享 / Happy path: share to B -> B copies -> verify size -> trash source on A -> revoke share.
 test('google A to B transfer shares, copies on the server, verifies size, trashes, and revokes', async () => {
   const mock = createMockGoogle();
   const ctx = await makeContext({ fetchImpl: mock.fetchImpl });
@@ -77,6 +87,7 @@ test('google A to B transfer shares, copies on the server, verifies size, trashe
   ctx.db.close();
 });
 
+// 副本大小不符：保留源文件，删除 B 上的坏副本，撤销共享 / Size mismatch: keep source, trash bad copy on B, revoke share.
 test('size mismatch keeps the original, trashes the bad copy, and revokes the share', async () => {
   const mock = createMockGoogle({ corruptCopy: true });
   const ctx = await makeContext({ fetchImpl: mock.fetchImpl });
@@ -100,6 +111,7 @@ test('size mismatch keeps the original, trashes the bad copy, and revokes the sh
   ctx.db.close();
 });
 
+// 共享失败：不复制、不删除源文件 / Share fails: no copy, source not trashed.
 test('a failed share does not trash the source file', async () => {
   const mock = createMockGoogle({ failShare: true });
   const ctx = await makeContext({ fetchImpl: mock.fetchImpl });

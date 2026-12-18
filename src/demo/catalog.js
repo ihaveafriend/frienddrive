@@ -1,17 +1,29 @@
+/**
+* 职责：演示模式的静态目录：4 个演示盘、25 个素材定义、34 个“文件放在哪个盘”的摆放记录。
+* Purpose: static demo catalog: 4 demo drives, 25 media definitions, 34 placements of files onto drives.
+* 依赖 / Dependencies: node:crypto, node:fs, assets/demo/manifest.json（视频时长）。
+* 约束：测试依赖这些数据——4 个盘、34 条 demo_objects、状态顺序 active,active,expiring,free_ended、最大文件 Workshop-Archive.zip。
+* Invariants: tests rely on this data: 4 drives, 34 demo_objects, status order active,active,expiring,free_ended, largest file Workshop-Archive.zip.
+* 注意：同一 key 出现在多个盘 = 相同 MD5 = 重复组（如 iceland 在 pro-a 和 pro-b）。
+* Note: the same key on several drives = same MD5 = a duplicate group (e.g. iceland on pro-a and pro-b).
+*/
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 
 export const GB = 1024 ** 3;
+/** 字节单位常量 / Byte unit constants. */
 export const MB = 1024 ** 2;
 
 const gb = (value) => Math.round(value * GB);
 const mb = (value) => Math.round(value * MB);
 
+/** 由标签生成稳定的假 MD5（同 key 永远相同）。/ Deterministic fake MD5 from a label (same key always matches). */
 export function demoMd5(label) {
   return crypto.createHash('md5').update(`frienddrive:${label}`).digest('hex');
 }
 
+/** 演示盘定义；expiresOffsetDays 相对今天计算到期日。/ Demo drives; expiresOffsetDays is relative to today. */
 export const DEMO_DRIVES = [
   {
     id: 'demo-main',
@@ -55,6 +67,7 @@ export const DEMO_DRIVES = [
   },
 ];
 
+/** 构造照片条目 / Build a photo entry. */
 function photo(key, name, sizeMb, parents = ['album-photos']) {
   return {
     key,
@@ -69,6 +82,7 @@ function photo(key, name, sizeMb, parents = ['album-photos']) {
   };
 }
 
+/** 构造视频条目；durationFallback 在 manifest 缺失时使用。/ Build a video entry; durationFallback used if manifest is missing. */
 function video(key, name, sizeGb, thumb, media, durationFallback, parents = ['album-videos']) {
   return {
     key,
@@ -83,6 +97,7 @@ function video(key, name, sizeGb, thumb, media, durationFallback, parents = ['al
   };
 }
 
+/** 构造其他文件条目（压缩包、PDF），无可播放媒体。/ Build an 'other' entry (archives, PDFs) with no playable media. */
 function other(key, name, mimeType, sizeBytes, thumb, parents = ['album-files']) {
   return {
     key,
@@ -94,6 +109,7 @@ function other(key, name, mimeType, sizeBytes, thumb, parents = ['album-files'])
     media: null,
     parents,
     durationFallback: null,
+  /** 全部素材定义 / All media definitions. */
   };
 }
 
@@ -127,11 +143,13 @@ export const DEMO_MEDIA = [
 
 const byKey = new Map(DEMO_MEDIA.map((item) => [item.key, item]));
 
+/** 按 key 取素材，未知 key 直接抛错（种子数据写错时尽早暴露）。/ Look up media by key; throws on unknown key to catch seed typos early. */
 export function mediaByKey(key) {
   const item = byKey.get(key);
   if (!item) throw new Error(`Unknown demo media key: ${key}`);
   return item;
 }
+/** 摆放记录：哪个素材放在哪个演示盘、修改时间。/ Placements: which media sits on which demo drive, with modified time. */
 
 export const DEMO_PLACEMENTS = [
   { key: 'studio-walk', driveId: 'demo-pro-a', modifiedTime: '2026-12-16T09:40:00.000Z' },
@@ -170,6 +188,7 @@ export const DEMO_PLACEMENTS = [
   { key: 'invoice', driveId: 'demo-main', modifiedTime: '2026-01-08T12:00:00.000Z' },
 ];
 
+/** 读取 assets/demo/manifest.json 中的视频时长；不存在返回 {}。/ Read video durations from manifest.json; {} if missing. */
 export function loadDurations(assetsDir) {
   const manifestPath = path.join(assetsDir, 'manifest.json');
   if (!fs.existsSync(manifestPath)) return {};

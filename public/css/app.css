@@ -1,3 +1,13 @@
+/*
+* 职责：FriendDrive 前端样式，仿 Apple Photos 的浅色移动端界面。
+* Purpose: FriendDrive frontend styles, an Apple Photos-like light mobile UI.
+* 依赖 / Dependencies: public/index.html 的容器 ID 和 app.js 生成的 class 名 / container ids in index.html and class names emitted by app.js.
+* 约束：class 名与 app.js 模板一一对应；.badge.<status> 必须覆盖全部五种状态；无预处理器，直接由浏览器加载。
+* Invariants: class names map 1:1 to app.js templates; .badge.<status> must cover all five statuses; no preprocessor, served as-is.
+* 注意：移动端底部标签栏，≥1100px 变为左侧边栏；安全区用 env(safe-area-inset-*)。
+* Note: bottom tab bar on mobile, left sidebar at >=1100px; safe areas via env(safe-area-inset-*).
+*/
+/* 设计变量：颜色、底部栏高度、侧栏宽度、系统字体栈 / Design tokens: colors, tab bar height, sidebar width, system font stack */
 :root {
   --bg: #f2f2f7;
   --card: #ffffff;
@@ -11,6 +21,7 @@
   font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Noto Sans SC", "WenQuanYi Micro Hei", "Droid Sans Fallback", sans-serif;
 }
 
+/* 基础重置 / Base reset */
 * { box-sizing: border-box; }
 html, body { margin: 0; min-height: 100%; }
 body {
@@ -25,6 +36,7 @@ button, input { font: inherit; color: inherit; }
 button { cursor: pointer; }
 img, video { max-width: 100%; }
 
+/* 顶部标题栏（吸顶、毛玻璃）与语言切换 / Sticky frosted top bar and language switch */
 #topbar {
   position: sticky;
   top: 0;
@@ -73,9 +85,11 @@ img, video { max-width: 100%; }
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12);
 }
 
+/* 主区域与通用内边距 / Main area and generic padding */
 #main { padding-bottom: calc(var(--nav-h) + 18px); }
 .pad { padding: 12px 16px 0; }
 
+/* 筛选胶囊与通用按钮 / Filter pills and generic buttons */
 .filters { display: flex; gap: 8px; overflow-x: auto; padding: 0 0 4px; scrollbar-width: none; }
 .filters::-webkit-scrollbar { display: none; }
 .pill, .text-btn, .btn {
@@ -94,6 +108,7 @@ img, video { max-width: 100%; }
 .btn:disabled, .btn[aria-disabled="true"] { opacity: 0.45; pointer-events: none; }
 .toolbar { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin: 4px 0 8px; }
 
+/* 相册：日期标题、三列网格、缩略图、网盘圆点、视频时长角标 / Photos: day headings, 3-column grid, tiles, drive dot, video duration badge */
 .day {
   margin: 16px 16px 8px;
   font-size: 13px;
@@ -141,6 +156,7 @@ img, video { max-width: 100%; }
   -webkit-backdrop-filter: blur(8px);
 }
 
+/* 大文件列表行、缩略图、多选框、大小、网盘标签 / Large-file rows, thumbnails, checkboxes, size, drive pill */
 .file-list { display: flex; flex-direction: column; gap: 8px; padding: 8px 16px 0; }
 .file {
   display: grid;
@@ -179,6 +195,7 @@ img, video { max-width: 100%; }
   border-radius: 99px;
   display: inline-block;
 }
+/* 多选时的底部悬浮操作栏 / Floating bottom action bar during multi-select */
 .actionbar {
   position: fixed;
   z-index: 30;
@@ -196,6 +213,7 @@ img, video { max-width: 100%; }
 }
 .actionbar button { flex: 1; border-radius: 12px; }
 
+/* 卡片通用样式、去重页顶部汇总与重复组 / Shared card style, dedupe hero and duplicate groups */
 .hero, .card, .group, .drive, .wizard {
   background: var(--card);
   border-radius: 20px;
@@ -238,6 +256,7 @@ img, video { max-width: 100%; }
   font-weight: 700;
 }
 
+/* 演示模式开关 / Demo mode switch */
 .switch-row, .drive, .wizard { margin: 8px 16px 0; }
 .switch-row, .drive, .wizard { padding: 10px 12px; }
 .switch-row { display: flex; justify-content: space-between; gap: 12px; align-items: center; background: var(--card); border-radius: 18px; }
@@ -264,6 +283,7 @@ img, video { max-width: 100%; }
 }
 .switch[aria-checked="true"] i { transform: translateX(20px); }
 
+/* 网盘卡片：状态徽章颜色（五种状态）、容量条、到期日 / Drive cards: status badge colors (five statuses), capacity meter, expiry */
 .drive-top, .row { display: flex; justify-content: space-between; gap: 8px; align-items: center; }
 .drive h3 { margin: 0; font-size: 17px; letter-spacing: -0.03em; display: flex; align-items: center; gap: 8px; }
 .swatch { width: 10px; height: 10px; border-radius: 99px; display: inline-block; }
@@ -289,6 +309,7 @@ img, video { max-width: 100%; }
 .date { display: flex; flex-direction: row; align-items: center; gap: 6px; font-size: 11px; color: var(--sub); font-weight: 650; }
 .date input { border: 0; background: #f2f2f7; border-radius: 10px; padding: 4px 8px; font-size: 13px; height: 30px; }
 
+/* Google OAuth 向导表单 / Google OAuth wizard form */
 .wizard h2 { margin: 0 0 6px; font-size: 18px; letter-spacing: -0.03em; }
 .wizard ol { margin: 10px 0; padding-left: 18px; color: var(--ink); font-size: 13px; line-height: 1.45; }
 .wizard li + li { margin-top: 6px; }
@@ -305,6 +326,7 @@ img, video { max-width: 100%; }
 .secret-row { display: flex; gap: 8px; }
 .stack { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
 
+/* 底部标签栏（移动端） / Bottom tab bar (mobile) */
 #tabbar {
   position: fixed;
   z-index: 25;
@@ -336,6 +358,7 @@ img, video { max-width: 100%; }
 .tab svg { width: 24px; height: 24px; }
 .tab[aria-current="page"] { color: var(--blue); }
 
+/* 全屏查看器 / Fullscreen viewer */
 #lightbox {
   position: fixed;
   inset: 0;
@@ -382,6 +405,7 @@ img, video { max-width: 100%; }
 .lb-meta { font-size: 13px; color: rgba(255,255,255,.8); }
 .lb-meta b { color: white; }
 
+/* 底部操作面板与遮罩 / Bottom sheet and scrim */
 #sheet[hidden] { display: none; }
 #sheet { position: fixed; inset: 0; z-index: 70; }
 .scrim { position: absolute; inset: 0; background: rgba(0, 0, 0, 0.35); border: 0; }
@@ -410,6 +434,7 @@ img, video { max-width: 100%; }
 .sheet button.option:hover, .sheet button.option:focus-visible { background: rgba(0,0,0,.05); }
 .sheet .hint { margin: 0 12px 8px; }
 
+/* 提示条、空状态、加载中 / Toast, empty and loading states */
 #toast {
   position: fixed;
   z-index: 90;
@@ -431,11 +456,13 @@ img, video { max-width: 100%; }
 .empty { margin: 32px 24px; color: var(--sub); text-align: center; line-height: 1.45; }
 .loading { margin: 28px 16px; color: var(--sub); }
 
+/* 平板及以上：更多列网格 / Tablet and up: more grid columns */
 @media (min-width: 900px) {
   .grid { grid-template-columns: repeat(auto-fill, minmax(168px, 1fr)); gap: 4px; padding: 0 18px; }
   .tile { border-radius: 12px; }
   #main { max-width: 1120px; }
 }
+/* 桌面：标签栏改为左侧边栏 / Desktop: tab bar becomes a left sidebar */
 @media (min-width: 1100px) {
   #tabbar {
     top: 0;
@@ -457,6 +484,7 @@ img, video { max-width: 100%; }
   .actionbar { left: calc(var(--side) + 16px); right: 16px; bottom: 16px; }
   #toast { bottom: 24px; }
 }
+/* 用户偏好减少动态效果时关闭过渡 / Disable transitions when reduced motion is preferred */
 @media (prefers-reduced-motion: reduce) {
   * { transition: none !important; }
 }

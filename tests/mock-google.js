@@ -1,5 +1,14 @@
+/**
+* 职责：内存版 Google Drive / OAuth 假服务，作为 fetchImpl 注入，测试不访问真实网络。
+* Purpose: in-memory fake Google Drive / OAuth API injected as fetchImpl so tests never hit the real network.
+* 依赖 / Dependencies: node:stream.
+* 约束：calls 记录每次调用 {kind, account, ...}，transfer 测试按顺序断言；账号由 Bearer 令牌区分（access-a / access-b）。
+* Invariants: calls logs each call {kind, account, ...} and transfer tests assert the order; accounts are told apart by Bearer token (access-a / access-b).
+* 选项：corruptCopy 让副本大小 +5（模拟校验失败）；failShare 让共享失败。/ Options: corruptCopy makes copies 5 bytes larger; failShare makes sharing fail.
+*/
 import { Readable } from 'node:stream';
 
+/** 创建 mock，返回 {fetchImpl, calls, files, permissions, accounts}。/ Create the mock. */
 export function createMockGoogle({ corruptCopy = false, failShare = false } = {}) {
   const calls = [];
   const issued = new Map([
@@ -29,6 +38,7 @@ export function createMockGoogle({ corruptCopy = false, failShare = false } = {}
   let permSeq = 1;
   let copySeq = 1;
 
+  /** 不区分大小写读取请求头 / Case-insensitive header lookup. */
   function header(headers, name) {
     if (!headers) return undefined;
     const wanted = name.toLowerCase();
@@ -38,6 +48,7 @@ export function createMockGoogle({ corruptCopy = false, failShare = false } = {}
     return undefined;
   }
 
+  /** 构造 JSON 响应（模拟 fetch Response）/ Build a JSON response mimicking fetch Response. */
   function json(status, body, extra = {}) {
     const payload = JSON.stringify(body);
     return {
@@ -58,6 +69,7 @@ export function createMockGoogle({ corruptCopy = false, failShare = false } = {}
     };
   }
 
+  /** 构造二进制响应（缩略图/媒体）/ Build a binary response (thumbnails/media). */
   function bytesResponse(status, bytes, contentType, extra = {}) {
     return {
       ok: status >= 200 && status < 300,
@@ -77,12 +89,14 @@ export function createMockGoogle({ corruptCopy = false, failShare = false } = {}
     };
   }
 
+  /** 由 Authorization 头识别账号 / Identify the account from the Authorization header. */
   function accountFromAuth(headers) {
     const token = String(header(headers, 'authorization') || '').replace(/^Bearer\s+/i, '');
     const key = issued.get(token);
     return key ? accounts[key] : null;
   }
 
+  /** 去掉内部字段 owner，输出 Google 风格文件 / Drop internal owner field, output Google-style file. */
   function publicFile(file) {
     return {
       id: file.id,
@@ -98,12 +112,14 @@ export function createMockGoogle({ corruptCopy = false, failShare = false } = {}
     };
   }
 
+  /** 拥有者或被共享者可访问 / Owner or shared recipient may access. */
   function canAccess(file, account) {
     if (!file || !account) return false;
     if (file.owner === account.key) return true;
     return permissions.some((item) => item.fileId === file.id && item.email === account.email);
   }
 
+  /** 路由模拟请求：令牌刷新、缩略图、列表、about、媒体、共享、撤销、复制、删除、读取。/ Route simulated requests: refresh, thumb, list, about, media, share, revoke, copy, trash, get. */
   async function fetchImpl(url, options = {}) {
     const method = String(options.method || 'GET').toUpperCase();
     const u = new URL(url);

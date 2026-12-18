@@ -1,7 +1,15 @@
+/**
+* 职责：跨盘 MD5 去重：找出完全相同的文件组，推荐保留哪一份，并清理其余副本。
+* Purpose: cross-drive MD5 dedupe: find groups of identical files, recommend which copy to keep, trash the rest.
+* 依赖 / Dependencies: library.js (presentFile, visibilitySql, isDemoEnabled), mutate.js (trashFiles).
+* 约束：只比较非空 md5_checksum 且未删除的文件；没有 md5 的文件（如 Google 文档）不参与。
+* Invariants: only non-empty md5_checksum and non-trashed files are compared; files without md5 (e.g. Google Docs) are ignored.
+*/
 import { httpError } from '../util.js';
 import { isDemoEnabled, presentFile, visibilitySql } from './library.js';
 import { trashFiles } from './mutate.js';
 
+/** 保留优先级：数值越小越优先保留。/ Keep priority: lower number is preferred. */
 const STATUS_RANK = {
   active: 0,
   expiring: 1,
@@ -10,6 +18,11 @@ const STATUS_RANK = {
   free_ended: 4,
 };
 
+/**
+* 选出推荐保留的副本，依次比较：① 网盘状态更健康 ② 剩余空间更大 ③ 文件更大 ④ 本地 id 更小（保证结果稳定）。
+* Pick the recommended copy by: (1) healthier drive status, (2) more free space, (3) larger file, (4) smaller local id (stable result).
+* 复制数组再排序，不修改入参。/ Sorts a copy, leaving the input unchanged.
+*/
 export function chooseBest(copies) {
   return copies.slice().sort((a, b) => {
     const rankA = STATUS_RANK[a.driveStatus] ?? 9;
@@ -23,6 +36,12 @@ export function chooseBest(copies) {
   })[0];
 }
 
+/**
+* 找出所有重复组：子查询先找出现 >1 次的 md5，再取这些文件并按 md5 分组。
+* Find duplicate groups: a subquery finds md5s seen >1 time, then those rows are grouped by md5.
+* 每组：推荐副本排第一，reclaimableBytes = 总大小 − 保留副本大小；组按可回收空间倒序。
+* Per group: recommended copy first, reclaimableBytes = total - kept size; groups sorted by reclaimable bytes desc.
+*/
 export function findDuplicates(db) {
   const demoEnabled = isDemoEnabled(db);
   const rows = db.prepare(`
@@ -79,6 +98,7 @@ export function findDuplicates(db) {
   return result;
 }
 
+/** 去重汇总：组数、总可回收字节、分组列表。/ Dedupe summary: group count, total reclaimable bytes, groups. */
 export function dedupeSummary(db) {
   const groups = findDuplicates(db);
   return {
@@ -88,6 +108,10 @@ export function dedupeSummary(db) {
   };
 }
 
+/**
+* 保留一组中的一份（keepId 指定，否则用推荐），其余移入回收站。/ Keep one copy in a group (keepId or recommended) and trash the others.
+* 组不存在 → 404；keepId 不属于该组 → 400。/ Unknown group -> 404; keepId not in group -> 400.
+*/
 export async function keepGroup(ctx, { md5, keepId }) {
   const group = findDuplicates(ctx.db).find((item) => item.md5 === md5);
   if (!group) throw httpError(404, 'not_found', 'Duplicate group was not found.');
@@ -98,6 +122,7 @@ export async function keepGroup(ctx, { md5, keepId }) {
   return { keptId: keep.id, md5, trashed };
 }
 
+/** 对所有重复组保留推荐副本。/ Keep the recommended copy in every duplicate group. */
 export async function keepAllBest(ctx) {
   const groups = findDuplicates(ctx.db);
   const results = [];

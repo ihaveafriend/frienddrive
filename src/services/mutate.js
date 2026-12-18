@@ -1,13 +1,27 @@
+/**
+* 职责：写操作：批量移到回收站、跨盘服务器端迁移（单个与批量）。
+* Purpose: write operations: batch trash, server-side cross-drive transfer (single and batch).
+* 依赖 / Dependencies: library.js, sync.js, ctx.registry.
+* 约束：删除一律是“移到回收站”，可恢复；迁移只允许同一 provider 的两个不同网盘。
+* Invariants: deletion is always trash (recoverable); transfer only between two different drives of the same provider.
+* 注意：迁移任何一步失败都不能丢源文件；详见 transferFile。/ Note: no transfer failure may lose the source; see transferFile.
+*/
 import { httpError } from '../util.js';
 import { isDemoEnabled, mustDrive, mustFile } from './library.js';
 import { refreshQuota, syncDrive, toAccount } from './sync.js';
 
+/** 演示模式关闭时，拒绝对演示盘的操作（404）。/ Reject operations on demo drives while demo mode is off (404). */
 function assertVisible(db, drive) {
   if (drive.provider === 'demo' && !isDemoEnabled(db)) {
     throw httpError(404, 'not_found', 'That drive is hidden while demo mode is off.');
   }
 }
 
+/**
+* 批量移到回收站：逐个调用适配器 trashFile，再把索引标记 trashed=1 并刷新配额。
+* Trash many files: call adapter trashFile for each, mark the index row trashed=1, refresh quota.
+* @param {string[]} ids 本地文件 ID / local file ids. @returns {Promise<string[]>} 已删除的 ID / trashed ids.
+*/
 export async function trashFiles(ctx, ids) {
   if (!Array.isArray(ids) || ids.length === 0) {
     throw httpError(400, 'empty_selection', 'Choose at least one file.');
@@ -25,6 +39,7 @@ export async function trashFiles(ctx, ids) {
   }
   return trashed;
 }
+// 以下为原有迁移说明（保留）/ Original transfer description below (kept).
 
 /**
  * Move a file from one mounted drive to another without pulling bytes through
@@ -33,6 +48,16 @@ export async function trashFiles(ctx, ids) {
  * is checked against the source size, then the original is trashed and the
  * temporary permission is revoked.
  */
+/**
+* 迁移步骤 / Transfer steps:
+* 1. 校验：不同盘、同 provider、源文件远端仍存在。/ Validate: different drives, same provider, source still exists remotely.
+* 2. 源账号把文件共享给目标邮箱（reader）。/ Source shares the file with the target email (reader).
+* 3. 目标账号服务器端复制。/ Target copies it server-side.
+* 4. 读取副本并比对大小；不一致 → 409 size_mismatch。/ Re-read the copy and compare size; mismatch -> 409.
+* 5. 源文件移入回收站，然后撤销临时共享。/ Trash the source, then revoke the temporary share.
+* 失败回滚：源文件尚未删除时，删除目标上的坏副本；无论如何撤销临时共享。/ Rollback: if source not yet trashed, trash the bad copy; always revoke the share.
+* 最后重新同步两个盘，让索引反映结果。/ Finally re-sync both drives so the index reflects the result.
+*/
 export async function transferFile(ctx, { fileLocalId, targetDriveId }) {
   const sourceFile = mustFile(ctx.db, fileLocalId);
   const sourceDrive = mustDrive(ctx.db, sourceFile.drive_id);
@@ -90,6 +115,9 @@ export async function transferFile(ctx, { fileLocalId, targetDriveId }) {
   };
 }
 
+/**
+* 批量迁移：逐个执行，单个失败不影响其他，返回每项 {id, ok, ...}。/ Batch transfer: each file independently; returns per-item {id, ok, ...}.
+*/
 export async function transferFiles(ctx, { ids, targetDriveId }) {
   if (!Array.isArray(ids) || ids.length === 0) {
     throw httpError(400, 'empty_selection', 'Choose at least one file.');

@@ -1,4 +1,13 @@
+/**
+* 职责：中英文文案字典，挂到 window.FriendDriveI18n，由 app.js 的 t()/tf() 读取。
+* Purpose: Chinese/English string dictionary exposed as window.FriendDriveI18n, read by t()/tf() in app.js.
+* 依赖 / Dependencies: 无 / none（普通脚本，非 ES module / classic script, not an ES module）.
+* 约束：zh 与 en 的 key 必须一一对应；status.* 的 key 必须等于后端 DRIVE_STATUSES；{count} 等占位符由 tf() 替换。
+* Invariants: zh and en keys must match one-to-one; status.* keys must equal backend DRIVE_STATUSES; placeholders like {count} are filled by tf().
+* 注意：找不到的 key 会原样显示 key 本身。/ Note: a missing key is displayed as the key itself.
+*/
 window.FriendDriveI18n = {
+  // 中文文案 / Chinese strings
   zh: {
     photos: '相册',
     large: '大文件',
@@ -83,6 +92,7 @@ window.FriendDriveI18n = {
     items: '{count} 个文件',
     language: '语言',
   },
+  // 英文文案 / English strings
   en: {
     photos: 'Photos',
     large: 'Large Files',
