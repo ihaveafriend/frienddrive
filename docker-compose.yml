@@ -1,0 +1,19 @@
+name: frienddrive
+
+services:
+  frienddrive:
+    build: .
+    image: frienddrive:latest
+    container_name: frienddrive
+    ports:
+      - "8787:8787"
+    environment:
+      PORT: "8787"
+      DATA_DIR: /data
+      PUBLIC_BASE_URL: http://localhost:8787
+    volumes:
+      - frienddrive-data:/data
+    restart: unless-stopped
+
+volumes:
+  frienddrive-data:

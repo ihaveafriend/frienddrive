@@ -1,0 +1,20 @@
+{
+  "name": "frienddrive",
+  "version": "1.0.0",
+  "description": "FriendDrive is a self-hosted, mobile-first Apple Photos-style multi-cloud drive aggregator and storage cleaner.",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "start": "node src/index.js",
+    "dev": "node --watch src/index.js",
+    "test": "node --test --test-concurrency=1 tests/*.test.js",
+    "generate:media": "python3 scripts/generate-demo-media.py"
+  },
+  "license": "MIT",
+  "dependencies": {
+    "better-sqlite3": "^11.10.0",
+    "express": "^4.21.2"
+  }
+}
