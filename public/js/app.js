@@ -35,6 +35,9 @@ const state = {
   filters: { kind: 'all', driveId: '' },
   selecting: false,
   selected: new Set(),
+  photoSelecting: false,
+  photoSelected: new Set(),
+  deleting: null,
   viewer: null,
   sheet: null,
   secret: false,
@@ -178,6 +181,7 @@ function render() {
   $('topbar').innerHTML = renderHeader();
   $('main').innerHTML = renderMain();
   $('tabbar').innerHTML = renderTabs();
+  renderSelectBar();
   renderLightbox();
   renderSheet();
 }
@@ -198,8 +202,14 @@ function renderHeader() {
         <button type="button" data-action="lang" data-lang="en" aria-pressed="${state.lang === 'en'}">EN</button>
       </div>
     </div>
-    <h1>${esc(t(state.view))}</h1>
-    <p class="meta">${esc(meta)}</p>
+    <div class="title-row">
+      <h1>${esc(t(state.view))}</h1>
+      ${state.view === 'photos' && state.library.length ? `
+        <button type="button" class="select-toggle${state.photoSelecting ? ' active' : ''}" data-action="photo-select-toggle" ${state.deleting ? 'disabled' : ''}>
+          ${esc(state.photoSelecting ? t('cancel') : t('select'))}
+        </button>` : ''}
+    </div>
+    <p class="meta">${esc(state.view === 'photos' && state.photoSelecting ? tf('selected', { count: state.photoSelected.size }) : meta)}</p>
   `;
 }
 
@@ -237,8 +247,11 @@ function renderPhotos() {
     <h2 class="day">${esc(formatDay(group.day))}</h2>
     <div class="grid">
       ${group.files.map((file) => `
-        <button type="button" class="tile" data-action="open" data-id="${esc(file.id)}" data-scope="library">
-          <img src="${esc(file.thumbUrl)}" alt="${esc(file.name)}" />
+        <button type="button" class="tile${state.photoSelecting ? ' selectable' : ''}${state.photoSelecting && state.photoSelected.has(file.id) ? ' picked' : ''}"
+          data-action="${state.photoSelecting ? 'photo-pick' : 'open'}" data-id="${esc(file.id)}" data-scope="library"
+          ${state.photoSelecting ? 'aria-pressed="' + state.photoSelected.has(file.id) + '"' : ''}>
+          <img src="${esc(file.thumbUrl)}" alt="${esc(file.name)}" loading="lazy" />
+          ${state.photoSelecting ? '<span class="pick" aria-hidden="true">' + (state.photoSelected.has(file.id) ? '<svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>' : '') + '</span>' : ''}
           <i class="dot" style="background:${safeColor(file.driveColor)}"></i>
           ${file.mediaKind === 'video' ? `<em class="dur">${esc(formatDuration(file.videoDurationMs))}</em>` : ''}
         </button>
@@ -463,11 +476,50 @@ function renderLightbox() {
 }
 
 /** 底部面板：status = 选择网盘状态；move = 选择迁移目标盘。/ Bottom sheet: status = pick drive status; move = pick transfer target. */
+function renderSelectBar() {
+  let node = $('selectbar');
+  if (!node) {
+    node = document.createElement('div');
+    node.id = 'selectbar';
+    document.body.appendChild(node);
+  }
+  const show = state.view === 'photos' && state.photoSelecting && !state.loading;
+  if (!show) {
+    node.hidden = true;
+    node.innerHTML = '';
+    document.body.classList.remove('photo-selecting');
+    return;
+  }
+  document.body.classList.add('photo-selecting');
+  node.hidden = false;
+  const total = state.library.length;
+  const count = state.photoSelected.size;
+  const allSelected = total > 0 && count >= total;
+  const busy = Boolean(state.deleting);
+  node.innerHTML = '<div class="selectbar" role="toolbar">'
+    + '<button type="button" class="text-btn" data-action="photo-select-all" ' + (busy ? 'disabled' : '') + '>' + esc(allSelected ? t('deselectAll') : t('selectAll')) + '</button>'
+    + '<span class="selectbar-count">' + esc(busy ? tf('deleting', state.deleting) : tf('selected', { count })) + '</span>'
+    + '<button type="button" class="btn danger solid" data-action="photo-trash" ' + (count && !busy ? '' : 'disabled') + '>' + esc(t('delete')) + '</button>'
+    + '</div>';
+}
+
 function renderSheet() {
   const node = $('sheet');
   if (!state.sheet) {
     node.hidden = true;
     node.innerHTML = '';
+    return;
+  }
+  if (state.sheet.type === 'trash-confirm') {
+    const count = state.sheet.ids.length;
+    node.hidden = false;
+    node.innerHTML = '<button type="button" class="scrim" data-action="close-sheet" aria-label="' + esc(t('cancel')) + '"></button>'
+      + '<div class="sheet confirm" role="dialog" aria-modal="true">'
+      + '<h3>' + esc(tf('deleteConfirmTitle', { count })) + '</h3>'
+      + '<p class="hint">' + esc(t('deleteConfirmBody')) + '</p>'
+      + '<button type="button" class="option destructive" data-action="confirm-trash">' + esc(tf('deleteConfirmAction', { count })) + '</button>'
+      + '<button type="button" class="option cancel-option" data-action="close-sheet">' + esc(t('cancel')) + '</button>'
+      + '</div>';
     return;
   }
   node.hidden = false;
@@ -516,6 +568,71 @@ function stepViewer(delta) {
 }
 
 /** 按当前筛选重新请求大文件列表。/ Refetch large files with current filters. */
+function exitPhotoSelect() {
+  state.photoSelecting = false;
+  state.photoSelected.clear();
+}
+
+function prunePhotoSelection() {
+  const live = new Set(state.library.map((file) => file.id));
+  for (const id of [...state.photoSelected]) if (!live.has(id)) state.photoSelected.delete(id);
+}
+
+async function trashInChunks(ids) {
+  const chunkSize = 20;
+  const trashed = [];
+  const failed = [];
+  for (let start = 0; start < ids.length; start += chunkSize) {
+    const chunk = ids.slice(start, start + chunkSize);
+    try {
+      const data = await request('/api/trash', { method: 'POST', body: JSON.stringify({ ids: chunk }) });
+      const okIds = data.trashed || [];
+      trashed.push(...okIds);
+      if (Array.isArray(data.failed)) failed.push(...data.failed);
+      else {
+        const okSet = new Set(okIds);
+        failed.push(...chunk.filter((id) => !okSet.has(id)).map((id) => ({ id })));
+      }
+    } catch (error) {
+      failed.push(...chunk.map((id) => ({ id, code: error.code, message: error.message })));
+    }
+    state.deleting = { done: Math.min(ids.length, start + chunk.length), total: ids.length };
+    renderSelectBar();
+  }
+  return { trashed, failed };
+}
+
+async function runConfirmedTrash() {
+  const sheet = state.sheet;
+  const ids = [...sheet.ids];
+  const fromPhotos = sheet.source === 'photos';
+  state.sheet = null;
+  renderSheet();
+  state.deleting = { done: 0, total: ids.length };
+  render();
+  const { trashed, failed } = await trashInChunks(ids);
+  state.deleting = null;
+  const gone = new Set(trashed);
+  state.library = state.library.filter((file) => !gone.has(file.id));
+  state.large = state.large.filter((file) => !gone.has(file.id));
+  if (fromPhotos) {
+    state.photoSelected = new Set(failed.map((item) => item.id));
+    if (!failed.length) exitPhotoSelect();
+  } else {
+    state.selected = new Set(failed.map((item) => item.id));
+    if (!failed.length) {
+      state.selected.clear();
+      state.selecting = false;
+    }
+  }
+  if (!failed.length) toast(trashed.length === 1 ? t('trashed') : tf('trashedCount', { count: trashed.length }));
+  else if (trashed.length) toast(tf('trashPartial', { ok: trashed.length, bad: failed.length }));
+  else toast(failed[0]?.message || t('trashFailed'));
+  await reload(false);
+  prunePhotoSelection();
+  render();
+}
+
 async function refreshLarge() {
   const params = new URLSearchParams();
   if (state.filters.kind && state.filters.kind !== 'all') params.set('kind', state.filters.kind);
@@ -567,7 +684,40 @@ document.body.addEventListener('click', async (event) => {
   const action = el.dataset.action;
   try {
     if (action === 'nav') {
+      if (el.dataset.view !== 'photos' && state.photoSelecting && !state.deleting) exitPhotoSelect();
       location.hash = el.dataset.view;
+      return;
+    }
+    if (action === 'photo-select-toggle') {
+      if (state.deleting) return;
+      if (state.photoSelecting) exitPhotoSelect();
+      else state.photoSelecting = true;
+      render();
+      return;
+    }
+    if (action === 'photo-pick') {
+      if (state.deleting) return;
+      const id = el.dataset.id;
+      if (state.photoSelected.has(id)) state.photoSelected.delete(id);
+      else state.photoSelected.add(id);
+      render();
+      return;
+    }
+    if (action === 'photo-select-all') {
+      if (state.deleting) return;
+      const allSelected = state.library.length > 0 && state.photoSelected.size >= state.library.length;
+      state.photoSelected = allSelected ? new Set() : new Set(state.library.map((file) => file.id));
+      render();
+      return;
+    }
+    if (action === 'photo-trash') {
+      if (!state.photoSelected.size || state.deleting) return;
+      state.sheet = { type: 'trash-confirm', source: 'photos', ids: [...state.photoSelected] };
+      renderSheet();
+      return;
+    }
+    if (action === 'confirm-trash') {
+      await runConfirmedTrash();
       return;
     }
     if (action === 'lang') {
@@ -606,11 +756,9 @@ document.body.addEventListener('click', async (event) => {
       return;
     }
     if (action === 'trash-selected') {
-      await request('/api/trash', { method: 'POST', body: JSON.stringify({ ids: [...state.selected] }) });
-      state.selected.clear();
-      state.selecting = false;
-      toast(t('trashed'));
-      await reload(false);
+      if (!state.selected.size || state.deleting) return;
+      state.sheet = { type: 'trash-confirm', source: 'large', ids: [...state.selected] };
+      renderSheet();
       return;
     }
     if (action === 'move-selected') {
@@ -772,6 +920,7 @@ document.addEventListener('keydown', (event) => {
 window.addEventListener('hashchange', () => {
   state.view = viewFromHash();
   state.viewer = null;
+  if (state.view !== 'photos' && state.photoSelecting && !state.deleting) exitPhotoSelect();
   render();
   window.scrollTo(0, 0);
 });

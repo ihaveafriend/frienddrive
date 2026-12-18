@@ -104,7 +104,7 @@ export function createApp(ctx) {
   // 批量移到回收站，body {ids} / Batch trash, body {ids}
   app.post('/api/trash', asyncRoute(async (req, res) => {
     const trashed = await trashFiles(ctx, req.body?.ids || []);
-    res.json({ trashed });
+    res.json({ trashed, failed: trashed.failed || [] });
   }));
 
   // 批量迁移，body {ids, targetDriveId}，返回逐项结果 / Batch transfer, body {ids, targetDriveId}, returns per-item results

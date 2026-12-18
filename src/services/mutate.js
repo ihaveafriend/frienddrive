@@ -22,24 +22,70 @@ function assertVisible(db, drive) {
 * Trash many files: call adapter trashFile for each, mark the index row trashed=1, refresh quota.
 * @param {string[]} ids 本地文件 ID / local file ids. @returns {Promise<string[]>} 已删除的 ID / trashed ids.
 */
+const TRASH_CONCURRENCY = 4;
+const TRASH_MAX_IDS = 1000;
+
+/**
+ * Move many files to the trash (Google Drive trash, or the demo trash).
+ * Every id is handled independently: one failure does not stop the rest.
+ * Requests are bounded to TRASH_CONCURRENCY in flight, and each affected
+ * drive's quota is refreshed once at the end instead of once per file.
+ * Returns the trashed ids as an array, with a `failed` property listing failures.
+ */
 export async function trashFiles(ctx, ids) {
   if (!Array.isArray(ids) || ids.length === 0) {
     throw httpError(400, 'empty_selection', 'Choose at least one file.');
   }
-  const trashed = [];
-  for (const id of ids) {
-    const file = mustFile(ctx.db, id);
-    const drive = mustDrive(ctx.db, file.drive_id);
-    assertVisible(ctx.db, drive);
-    const adapter = ctx.registry.get(drive.provider);
-    await adapter.trashFile(toAccount(drive), file.file_id);
-    ctx.db.prepare('UPDATE files SET trashed = 1 WHERE id = ?').run(id);
-    await refreshQuota(ctx, drive);
-    trashed.push(id);
+  if (ids.length > TRASH_MAX_IDS) {
+    throw httpError(400, 'too_many', 'Select at most ' + TRASH_MAX_IDS + ' files at once.');
   }
+  const unique = [...new Set(ids.map((id) => String(id)))];
+  const results = new Map();
+  const touchedDrives = new Map();
+  let cursor = 0;
+
+  async function worker() {
+    while (cursor < unique.length) {
+      const id = unique[cursor];
+      cursor += 1;
+      try {
+        const file = mustFile(ctx.db, id);
+        const drive = mustDrive(ctx.db, file.drive_id);
+        assertVisible(ctx.db, drive);
+        const adapter = ctx.registry.get(drive.provider);
+        await adapter.trashFile(toAccount(drive), file.file_id);
+        ctx.db.prepare('UPDATE files SET trashed = 1 WHERE id = ?').run(id);
+        touchedDrives.set(drive.id, drive);
+        results.set(id, { id, ok: true });
+      } catch (error) {
+        results.set(id, {
+          id,
+          ok: false,
+          code: error.code || 'trash_failed',
+          message: error.message || 'Could not move this file to the trash.',
+        });
+      }
+    }
+  }
+
+  await Promise.all(Array.from({ length: Math.min(TRASH_CONCURRENCY, unique.length) }, worker));
+
+  for (const drive of touchedDrives.values()) {
+    await refreshQuota(ctx, drive).catch(() => {});
+  }
+
+  const trashed = [];
+  const failed = [];
+  for (const id of unique) {
+    const result = results.get(id);
+    if (result.ok) trashed.push(id);
+    else failed.push({ id, code: result.code, message: result.message });
+  }
+  // Array of trashed ids (backward compatible with dedupe callers), plus a
+  // `failed` property listing the ids that could not be trashed.
+  trashed.failed = failed;
   return trashed;
 }
-// 以下为原有迁移说明（保留）/ Original transfer description below (kept).
 
 /**
  * Move a file from one mounted drive to another without pulling bytes through
