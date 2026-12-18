@@ -2,7 +2,7 @@
 
 ![FriendDrive](docs/screenshots/frienddrive-hero.jpg)
 
-**FriendDrive（朋友够够盘）是一个开源、自托管的多网盘统一管理工具（Web 应用）**：把你手里的多个 Google Drive 账号合在一起，变成一个像 Apple Photos 一样顺手的手机相册和云盘大管家。
+**FriendDrive（朋友够够盘）是一个开源自托管的“多 Google Drive 合并管理工具”**（网页版，手机浏览器直接用，不用装 App）：把你手里好几个谷歌云盘合在一起，变成一个像 Apple Photos 的统一相册和文件大管家。
 
 FriendDrive is a self-hosted, mobile-first web app that merges multiple Google Drive accounts into one Apple Photos–style gallery and multi-cloud file manager.
 
