@@ -1,33 +1,53 @@
-# FriendDrive
+# FriendDrive（朋友够够盘）
 
 ![FriendDrive](docs/screenshots/frienddrive-hero.jpg)
 
-FriendDrive is a self-hosted, mobile-first web app that makes a pile of cloud drives feel like Apple Photos — and then helps you take the pile apart.
+**FriendDrive（朋友够够盘）是一个开源、自托管的多网盘统一管理工具（Web 应用）**：把你手里的多个 Google Drive 账号合在一起，变成一个像 Apple Photos 一样顺手的手机相册和云盘大管家。
 
-Point it at one Google account or several. It indexes file id, name, type, size, MD5, thumbnail, video duration, modified time, and parents into a local SQLite file. You get one photo grid, one global large-file leaderboard, and exact duplicate groups that span every mounted drive. Moving a file from Google account A to Google account B happens on Google's servers: share, copy, verify the size, trash the original, revoke the share. The bytes never cross your VPS.
+FriendDrive is a self-hosted, mobile-first web app that merges multiple Google Drive accounts into one Apple Photos–style gallery and multi-cloud file manager.
 
-No Redis. No external database. No native app. `npm install && npm start`, or `docker compose up -d`.
+它把所有挂载账号的文件元数据（ID、文件名、类型、大小、MD5、缩略图、视频时长、修改时间）索引到本地 SQLite，无需 Redis、无需外部数据库、无需装 App。跨账号搬运文件全程在 Google 云端直拷（分享 → 复制 → 校验大小 → 原文件进回收站 → 撤销分享），**零 VPS 流量、零手机存储占用**。
 
-## Highlights
+No Redis. No external database. No native app. `npm install && npm start`, or `docker compose up -d`. See [`ARCHITECTURE.md`](ARCHITECTURE.md) for the bilingual architecture guide.
 
-- **Photos, the way a phone does it.** Frosted sticky header, rounded thumbnail grid, video duration badges, a colored dot for the drive that holds each item, and a full-screen viewer with swipe, keyboard arrows, and inline HTML5 video over HTTP Range streaming.
-- **Four jobs, one bottom bar.** 相册 Photos, 大文件 Large Files, 去重 Dedupe, 网盘 Drives. The interface defaults to Simplified Chinese and switches to English from the header.
-- **A real Google Drive adapter.** Multi-account OAuth 2.0, automatic refresh, trash (`trashed: true`), authenticated thumbnail proxy, and Range-aware media proxy.
-- **Zero-bandwidth A → B transfer.** Account A grants Account B `reader`, Account B calls `files.copy`, FriendDrive checks the copy's size, then A trashes the original and deletes the temporary permission.
-- **Cross-drive MD5 dedupe.** Nothing is downloaded to compare. Groups show reclaimable space and which drive holds each copy. One click keeps the copy on the healthiest, roomiest drive and trashes the rest.
-- **Large-file leaderboard.** Every mounted drive, sorted by size, with drive pills, media-type filters, instant preview, and multi-select trash or move.
-- **Drive status you can edit.** Capacity bar, account, and a badge: 正常 Active, 即将到期 Expiring Soon, 已停 Pro Pro Ended, 停止免费 Free Tier Ended, 待迁出 Evacuate, plus an expiry date and a 迁出此盘 shortcut.
-- **Demo mode, on by default.** Four sample drives (a nearly full 15 GB Main, a healthy 2 TB Pro Drive A, a 2 TB Pro Drive B that is expiring, and a Legacy drive marked 停止免费) with locally generated photos and playable H.264 clips. Every screen works before you create a Google client.
+---
 
-## Interface
+## Demo Walkthrough / 操作演示视频
+
+> 打开即用内置演示模式（4 个模拟网盘 + 本地生成的照片与可播放视频），不用先配 Google API 就能体验全部界面。
+
+| 完整操作演示动图（33 秒） | 高清 MP4 演示视频 |
+| :---: | :---: |
+| ![FriendDrive Walkthrough](docs/media/frienddrive-demo.gif) | [点击查看 / 下载 `frienddrive-demo.mp4`](docs/media/frienddrive-demo.mp4) |
+
+---
+
+## Core Features / 完整功能一览
+
+- **多网盘合一（Multi-Account Unified Gallery）**：把多个 Google Drive 账号合并成一个统一的手机相册和文件库，按时间线混刷照片与视频，每个条目带彩色圆点标明所在网盘。
+- **Apple Photos 风格手机体验（Mobile-First Apple Photos UI）**：毛玻璃吸顶顶栏、圆角缩略图网格、视频时长角标、全屏灯箱（支持滑动切换、键盘方向键、HTTP Range 流式播放视频）。底部四大核心入口：**相册 Photos / 大文件 Large Files / 去重 Dedupe / 网盘 Drives**，默认简体中文，顶栏一键切换英文。
+- **云端直传不走流量（Zero-Bandwidth A → B Transfer）**：A 账号向 B 账号临时授权只读 → B 账号调用 Google Drive `files.copy` 云端直拷 → 校验副本字节大小一致 → A 账号移入回收站并撤销临时权限。字节不经过你的 VPS 或手机。
+- **跨盘 MD5 秒去重（Cross-Drive MD5 Dedupe）**：无需下载任何文件内容，直接按 Google Drive 返回的 MD5 找出跨账号完全相同的文件组，统计可释放空间；一键保留状态最健康、剩余空间最多的网盘副本，其余全部移入回收站（可恢复）。
+- **跨账号大文件排行榜（Global Large-File Leaderboard）**：把所有挂载网盘的文件按体积从大到小统一排行，支持按网盘胶囊和媒体类型筛选、即时预览、多选批量移入回收站或跨盘迁移。
+- **网盘生命周期与到期标签（Drive Health & Expiry Badges）**：每个账号独立显示容量进度条、到期日期与状态标签（`正常 Active` / `即将到期 Expiring Soon` / `已停 Pro Pro Ended` / `停止免费 Free Tier Ended` / `待迁出 Evacuate`），并提供 **一键迁出此盘** 快捷入口。
+- **真实 Google Drive 适配器 & 可扩展架构（Real Google Drive Adapter + `StorageAdapter`）**：内置多账号 OAuth 2.0、自动刷新 Token、回收站安全删除、鉴权缩略图代理和 Range 流媒体代理；所有上层能力面向 `StorageAdapter` 接口开发，方便扩展 Dropbox / OneDrive / R2 / WebDAV / rclone。
+- **开箱即用演示模式（Demo Mode by Default）**：未绑定任何真实账号前自动启用演示库（15 GB 即将爆满的主盘、2 TB 健康的 Pro 盘 A、即将到期的 Pro 盘 B、停止免费的旧盘），所有按钮和搬家流程均可真实跑通。
+
+---
+
+## Mobile Screenshots / 手机端全部界面截图
 
 Demo mode at a phone width. Simplified Chinese is the default; the header switches to English immediately.
 
-| Photos | Large files |
-| --- | --- |
-| ![Photos grid](docs/screenshots/photos.png) | ![Large-file leaderboard](docs/screenshots/large.png) |
-| Dedupe | Drives |
-| ![Cross-drive duplicates](docs/screenshots/dedupe.png) | ![Drive status badges](docs/screenshots/drives.png) |
+| 相册网格 Photos | 全屏播放灯箱 Viewer |
+| :---: | :---: |
+| ![Photos grid](docs/screenshots/photos.png) | ![Fullscreen video viewer](docs/screenshots/viewer.png) |
+| 大文件排行 Large Files | 跨盘 MD5 去重 Dedupe |
+| ![Large-file leaderboard](docs/screenshots/large.png) | ![Cross-drive duplicates](docs/screenshots/dedupe.png) |
+| 网盘容量与状态标签 Drives | |
+| ![Drive status badges](docs/screenshots/drives.png) | |
+
+---
 
 ## Quickstart
 
