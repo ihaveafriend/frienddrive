@@ -27,6 +27,7 @@ import { dedupeSummary, keepAllBest, keepGroup } from '../services/dedupe.js';
 import { getFileRow, isDemoEnabled, listDrives, listLargeFiles, listLibrary, mustDrive } from '../services/library.js';
 import { trashFiles, transferFiles } from '../services/mutate.js';
 import { syncDrive, toAccount } from '../services/sync.js';
+import { getCachedThumbnail } from '../services/thumb-cache.js';
 import { httpError } from '../util.js';
 
 /** 内容安全策略：只允许同源脚本/媒体，禁止外部资源。/ CSP: same-origin scripts/media only, no external resources. */
@@ -201,13 +202,23 @@ export function createApp(ctx) {
   // 缩略图代理：浏览器用本地 ID 请求，服务器带令牌去远端取 / Thumbnail proxy: browser requests by local id, server fetches remotely with the token
   app.get('/api/media/:id/thumb', asyncRoute(async (req, res) => {
     const { file, drive, adapter } = resolveMedia(ctx, req.params.id);
-    const result = await adapter.getThumbnail(toAccount(drive), {
+    const remote = {
       fileId: file.file_id,
       name: file.name,
       mimeType: file.mime_type,
       thumbnailLink: file.thumbnail_link,
+    };
+    if (drive.provider === 'demo') {
+      sendStream(res, await adapter.getThumbnail(toAccount(drive), remote));
+      return;
+    }
+    // Google 盘：优先用服务器缓存，内容版本变了才重新向 Google 取 / Google drives: serve the server cache unless the content version changed.
+    const cached = await getCachedThumbnail({
+      dataDir: ctx.config.dataDir,
+      file,
+      fetchFresh: () => adapter.getThumbnail(toAccount(drive), remote),
     });
-    sendStream(res, result);
+    sendStream(res, cached || await adapter.getThumbnail(toAccount(drive), remote));
   }));
 
   // 媒体流代理：透传 Range 头，支持 206 分段播放 / Media stream proxy: forwards Range, supports 206 partial playback

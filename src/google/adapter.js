@@ -130,21 +130,14 @@ export class GoogleDriveAdapter {
   }
 
   /**
-  * 获取缩略图：没有 thumbnailLink 时先查元数据；仍没有则返回占位 SVG。
-  * Get a thumbnail: look up metadata if thumbnailLink is missing; fall back to a placeholder SVG.
+  * 获取缩略图：总是按文件 id 读取当前 thumbnailLink 再下载；取不到时返回占位 SVG。数据库里存的 thumbnailLink 会过期，不再使用。
+  * Get a thumbnail: always read the current thumbnailLink by file id, then download it; placeholder SVG if unavailable. The stored thumbnailLink expires and is no longer used.
   * 某些缩略图链接不接受 Authorization 头，401/403 时改用 ?access_token= 重试。
   * Some thumbnail URLs reject the Authorization header, so 401/403 is retried with ?access_token=.
   */
   async getThumbnail(account, file) {
-    const token = await this.#ensureToken(account);
-    let link = file.thumbnailLink;
-    if (!link) {
-      const meta = await this.getFile(account, file.fileId);
-      link = meta.thumbnailLink;
-    }
-    if (!link) {
-      const svg = placeholderSvg(file.name || 'File');
-      const buffer = Buffer.from(svg);
+    const placeholder = () => {
+      const buffer = Buffer.from(placeholderSvg(file.name || 'File'));
       return {
         statusCode: 200,
         contentType: 'image/svg+xml',
@@ -152,21 +145,33 @@ export class GoogleDriveAdapter {
         contentRange: null,
         stream: Readable.from([buffer]),
       };
-    }
-    let response = await this.fetchImpl(link, { headers: { Authorization: `Bearer ${token}` } });
-    if (response.status === 401 || response.status === 403) {
-      const joiner = link.includes('?') ? '&' : '?';
-      response = await this.fetchImpl(`${link}${joiner}access_token=${encodeURIComponent(token)}`);
-    }
-    if (!response.ok) throw httpError(502, 'thumbnail_failed', 'Google Drive did not return a thumbnail.');
-    const buffer = Buffer.from(await response.arrayBuffer());
-    return {
-      statusCode: 200,
-      contentType: response.headers.get('content-type') || 'image/jpeg',
-      contentLength: buffer.length,
-      contentRange: null,
-      stream: Readable.from([buffer]),
     };
+    try {
+      const token = await this.#ensureToken(account);
+      // 不使用数据库里存的旧 thumbnailLink，按文件 id 向 Google 要当前链接。
+      // Ignore the stored thumbnailLink; ask Google for the current link by file id.
+      const meta = await this.getFile(account, file.fileId);
+      const link = meta.thumbnailLink;
+      if (!link) return placeholder();
+      let response = await this.fetchImpl(link, { headers: { Authorization: 'Bearer ' + token } });
+      if (response.status === 401 || response.status === 403) {
+        const joiner = link.includes('?') ? '&' : '?';
+        response = await this.fetchImpl(link + joiner + 'access_token=' + encodeURIComponent(token));
+      }
+      if (!response.ok) return placeholder();
+      const buffer = Buffer.from(await response.arrayBuffer());
+      if (buffer.length === 0) return placeholder();
+      return {
+        statusCode: 200,
+        contentType: response.headers.get('content-type') || 'image/jpeg',
+        contentLength: buffer.length,
+        contentRange: null,
+        stream: Readable.from([buffer]),
+      };
+    } catch {
+      // Google 取不到缩略图时返回占位图，不返回坏图 / placeholder instead of a broken image.
+      return placeholder();
+    }
   }
 
   /**
